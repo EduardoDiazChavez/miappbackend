@@ -166,7 +166,7 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
   const ticketScope = { createdBy: new mongoose.Types.ObjectId(request.user!.id) };
   const now = new Date();
   const firstMonth = new Date(now.getFullYear(), now.getMonth() - 5, 1);
-  const [total, active, closed, organizations, groupedByOrganization, monthlyCounts] =
+  const [total, active, closed, organizations, groupedByOrganization, monthlyCounts, monthlyHours] =
     await Promise.all([
       Ticket.countDocuments(ticketScope),
       Ticket.countDocuments({ ...ticketScope, status: { $in: ["OPEN", "IN_PROGRESS", "WAITING"] } }),
@@ -187,6 +187,26 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
           },
         },
       ]),
+      Ticket.aggregate([
+        {
+          $match: {
+            ...ticketScope,
+            status: "CLOSED",
+            closedAt: { $gte: firstMonth },
+            $expr: { $gte: ["$closedAt", "$createdAt"] },
+          },
+        },
+        {
+          $group: {
+            _id: { year: { $year: "$closedAt" }, month: { $month: "$closedAt" } },
+            hours: {
+              $sum: {
+                $divide: [{ $subtract: ["$closedAt", "$createdAt"] }, 3_600_000],
+              },
+            },
+          },
+        },
+      ]),
     ]);
 
   const organizationIds = groupedByOrganization.map((item) => item._id);
@@ -201,12 +221,16 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
   const monthlyCountsByKey = new Map(
     monthlyCounts.map((item) => [`${item._id.year}-${item._id.month}`, item.tickets as number]),
   );
+  const monthlyHoursByKey = new Map(
+    monthlyHours.map((item) => [`${item._id.year}-${item._id.month}`, item.hours as number]),
+  );
   const monthly = Array.from({ length: 6 }, (_value, index) => {
     const date = new Date(now.getFullYear(), now.getMonth() - 5 + index, 1);
     const key = `${date.getFullYear()}-${date.getMonth() + 1}`;
     return {
       month: new Intl.DateTimeFormat("es", { month: "short" }).format(date),
       tickets: monthlyCountsByKey.get(key) ?? 0,
+      hours: monthlyHoursByKey.get(key) ?? 0,
     };
   });
 
