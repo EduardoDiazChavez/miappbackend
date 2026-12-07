@@ -9,6 +9,11 @@ import { User } from "../models/User.js";
 import { internalRoles } from "../domain/roles.js";
 import { parseTicketDateRange } from "../domain/ticket-date-filter.js";
 import {
+  buildMonthlyTicketSummary,
+  getCalendarYearRange,
+  type MonthlyTicketSummary,
+} from "../domain/ticket-monthly-summary.js";
+import {
   canAccessTicket,
   canCreateOrganizationTickets,
 } from "../domain/permissions.js";
@@ -44,13 +49,6 @@ type MonthlyCompanyDetail = {
   organizationId: string;
   name: string;
   value: number;
-};
-
-type MonthlyTicketSummary = {
-  key: string;
-  month: string;
-  tickets: number;
-  hours: number;
 };
 
 type MonthlyDetailsAggregation = {
@@ -225,7 +223,7 @@ ticketsRouter.get("/organizations", async (request, response) => {
 ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, response) => {
   const ticketScope = { createdBy: new mongoose.Types.ObjectId(request.user!.id) };
   const now = new Date();
-  const firstMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
+  const { start: firstMonth, end: nextYear } = getCalendarYearRange(now.getUTCFullYear());
   const [total, active, closed, organizations, groupedByOrganization, monthlyCounts, monthlyHours] =
     await Promise.all([
       Ticket.countDocuments(ticketScope),
@@ -239,7 +237,7 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
         { $limit: 8 },
       ]),
       Ticket.aggregate([
-        { $match: { ...ticketScope, createdAt: { $gte: firstMonth } } },
+        { $match: { ...ticketScope, createdAt: { $gte: firstMonth, $lt: nextYear } } },
         {
           $group: {
             _id: {
@@ -255,7 +253,7 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
           $match: {
             ...ticketScope,
             status: "CLOSED",
-            closedAt: { $gte: firstMonth },
+            closedAt: { $gte: firstMonth, $lt: nextYear },
             $expr: { $gte: ["$closedAt", "$createdAt"] },
           },
         },
@@ -297,16 +295,11 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
       item.hours as number,
     ]),
   );
-  const monthly: MonthlyTicketSummary[] = Array.from({ length: 6 }, (_value, index) => {
-    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + index, 1));
-    const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-    return {
-      key,
-      month: new Intl.DateTimeFormat("es", { month: "short", timeZone: "UTC" }).format(date),
-      tickets: monthlyCountsByKey.get(key) ?? 0,
-      hours: monthlyHoursByKey.get(key) ?? 0,
-    };
-  });
+  const monthly: MonthlyTicketSummary[] = buildMonthlyTicketSummary(
+    now.getUTCFullYear(),
+    monthlyCountsByKey,
+    monthlyHoursByKey,
+  );
 
   response.json({ total, active, closed, organizations, clientStats, monthly });
 });
