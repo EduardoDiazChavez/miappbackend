@@ -49,7 +49,7 @@ test("CORS accepts the frontend origin when its configured URL ends with a slash
   assert.equal(response.headers.get("access-control-allow-origin"), "http://localhost:3000");
 });
 
-test("ticket APIs require a session before reading or writing", async (context) => {
+test("ticket and notification APIs require a session before reading or writing", async (context) => {
   const server = app.listen(0);
   await once(server, "listening");
   context.after(() => new Promise<void>((resolve, reject) => {
@@ -62,6 +62,16 @@ test("ticket APIs require a session before reading or writing", async (context) 
   const response = await fetch(`${baseUrl}/tickets`);
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: "Debes iniciar sesión." });
+
+  const notificationsResponse = await fetch(`${baseUrl}/notifications`);
+  assert.equal(notificationsResponse.status, 401);
+  assert.deepEqual(await notificationsResponse.json(), { error: "Debes iniciar sesión." });
+
+  const markReadResponse = await fetch(`${baseUrl}/notifications/507f1f77bcf86cd799439011/read`, {
+    method: "PATCH",
+  });
+  assert.equal(markReadResponse.status, 401);
+  assert.deepEqual(await markReadResponse.json(), { error: "Debes iniciar sesión." });
 
   const monthlyDetailsResponse = await fetch(
     `${baseUrl}/tickets/summary/monthly-details?period=2026-12&metric=tickets`,

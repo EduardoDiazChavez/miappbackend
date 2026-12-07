@@ -24,6 +24,8 @@ test("ticket creators can access their tickets across organizations, but not oth
   assert.equal(canAccessTicket("OPERATOR", "user-1", "user-1", undefined, "org-2"), true);
   assert.equal(canAccessTicket("OPERATOR", "user-1", "user-2", undefined, "org-1"), false);
   assert.equal(canAccessTicket("SUPERVISOR", "user-1", "user-2", undefined, "org-1"), false);
+  assert.equal(canAccessTicket("OPERATOR", "user-1", "user-2", undefined, "org-1", "user-1"), true);
+  assert.equal(canAccessTicket("OPERATOR", "user-3", "user-2", undefined, "org-1", "user-1"), false);
 });
 
 test("clients can access every ticket from their organization, regardless of its creator", () => {

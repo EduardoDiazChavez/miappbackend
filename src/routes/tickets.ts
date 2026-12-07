@@ -77,6 +77,35 @@ function isDuplicateKeyError(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === 11000;
 }
 
+async function getNotificationRecipients(
+  ticketCreatorId: unknown,
+  assignedToId: unknown,
+  organizationId: unknown,
+  actorId: string,
+) {
+  const [admins, clients] = await Promise.all([
+    User.find({ role: "ADMIN", active: true }).select("_id").lean(),
+    User.find({ role: "CLIENT", organizationId, active: true }).select("_id").lean(),
+  ]);
+  const candidateIds = new Set([
+    String(ticketCreatorId),
+    ...(assignedToId ? [String(assignedToId)] : []),
+    ...admins.map((user) => String(user._id)),
+    ...clients.map((user) => String(user._id)),
+  ]);
+  candidateIds.delete(actorId);
+
+  const recipients = await User.find({
+    _id: { $in: [...candidateIds] },
+    active: true,
+    role: { $in: ["CLIENT", ...internalRoles] },
+  })
+    .select("_id")
+    .lean();
+
+  return recipients.map(({ _id }) => ({ userId: _id, readAt: null }));
+}
+
 ticketsRouter.get("/", async (request, response) => {
   const user = request.user!;
   const query: Record<string, unknown> = {};
@@ -88,7 +117,7 @@ ticketsRouter.get("/", async (request, response) => {
     }
     query.organizationId = user.organizationId;
   } else if (user.role !== "ADMIN") {
-    query.createdBy = user.id;
+    query.$or = [{ createdBy: user.id }, { assignedTo: user.id }];
     if (typeof request.query.organizationId === "string") {
       if (!mongoose.Types.ObjectId.isValid(request.query.organizationId)) {
         response.status(400).json({ error: "El cliente indicado no es válido." });
@@ -391,6 +420,12 @@ ticketsRouter.post("/", requireRoles(...internalRoles), async (request, response
     return;
   }
 
+  const notificationRecipients = await getNotificationRecipients(
+    request.user!.id,
+    undefined,
+    organization._id,
+    request.user!.id,
+  );
   const ticket = await (async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const latestTicket = await Ticket.findOne({
@@ -442,8 +477,15 @@ ticketsRouter.post("/", requireRoles(...internalRoles), async (request, response
     authorRole: "TEAM",
     content: `Ticket creado: ${ticket.title}`,
     visibility: "CLIENT",
+    notificationEventType: "TICKET_CREATED",
+    notificationOrganizationId: ticket.organizationId,
+    notificationRecipients,
   });
-  response.status(201).json({ ticket, message: initialMessage });
+  const messageResponse = initialMessage.toObject();
+  delete messageResponse.notificationEventType;
+  delete messageResponse.notificationOrganizationId;
+  delete messageResponse.notificationRecipients;
+  response.status(201).json({ ticket, message: messageResponse });
 });
 
 ticketsRouter.get("/filter-options", async (request, response) => {
@@ -456,7 +498,7 @@ ticketsRouter.get("/filter-options", async (request, response) => {
     }
     query.organizationId = user.organizationId;
   } else if (user.role !== "ADMIN") {
-    query.createdBy = user.id;
+    query.$or = [{ createdBy: user.id }, { assignedTo: user.id }];
   }
 
   const creatorIds = await Ticket.distinct("createdBy", query);
@@ -488,6 +530,7 @@ ticketsRouter.get("/:ticketId", async (request, response) => {
       String(ticket.createdBy),
       request.user!.organizationId,
       String(ticket.organizationId),
+      ticket.assignedTo ? String(ticket.assignedTo) : undefined,
     )
   ) {
     response.status(404).json({ error: "No se encontró el ticket." });
@@ -512,8 +555,8 @@ ticketsRouter.post("/:ticketId/messages", async (request, response) => {
     return;
   }
   const ticket = mongoose.Types.ObjectId.isValid(ticketId)
-    ? await Ticket.findById(ticketId).select("_id organizationId createdBy")
-    : await Ticket.findOne({ code: ticketId }).select("_id organizationId createdBy");
+    ? await Ticket.findById(ticketId).select("_id organizationId createdBy assignedTo")
+    : await Ticket.findOne({ code: ticketId }).select("_id organizationId createdBy assignedTo");
   if (
     !ticket ||
     !canAccessTicket(
@@ -522,12 +565,19 @@ ticketsRouter.post("/:ticketId/messages", async (request, response) => {
       String(ticket.createdBy),
       request.user!.organizationId,
       String(ticket.organizationId),
+      ticket.assignedTo ? String(ticket.assignedTo) : undefined,
     )
   ) {
     response.status(404).json({ error: "No se encontró el ticket." });
     return;
   }
 
+  const notificationRecipients = await getNotificationRecipients(
+    ticket.createdBy,
+    ticket.assignedTo,
+    ticket.organizationId,
+    request.user!.id,
+  );
   const message = await TicketMessage.create({
     ticketId: ticket._id,
     authorId: request.user!.id,
@@ -535,8 +585,15 @@ ticketsRouter.post("/:ticketId/messages", async (request, response) => {
     authorRole: request.user!.role === "CLIENT" ? "CLIENT" : "TEAM",
     content: input.content,
     visibility: "CLIENT",
+    notificationEventType: request.user!.role === "CLIENT" ? "CLIENT_MESSAGE" : "TEAM_MESSAGE",
+    notificationOrganizationId: ticket.organizationId,
+    notificationRecipients,
   });
-  response.status(201).json({ message });
+  const messageResponse = message.toObject();
+  delete messageResponse.notificationEventType;
+  delete messageResponse.notificationOrganizationId;
+  delete messageResponse.notificationRecipients;
+  response.status(201).json({ message: messageResponse });
 });
 
 ticketsRouter.patch(
@@ -554,7 +611,8 @@ ticketsRouter.patch(
     const ticketIdQuery = mongoose.Types.ObjectId.isValid(ticketId)
       ? { _id: ticketId }
       : { code: ticketId };
-    const currentTicket = await Ticket.findOne(ticketIdQuery).select("_id organizationId createdBy");
+    const currentTicket = await Ticket.findOne(ticketIdQuery)
+      .select("_id organizationId createdBy assignedTo status");
     if (
       !currentTicket ||
       !canAccessTicket(
@@ -563,11 +621,26 @@ ticketsRouter.patch(
         String(currentTicket.createdBy),
         request.user!.organizationId,
         String(currentTicket.organizationId),
+        currentTicket.assignedTo ? String(currentTicket.assignedTo) : undefined,
       )
     ) {
       response.status(404).json({ error: "No se encontró el ticket." });
       return;
     }
+    if (currentTicket.status === input.status) {
+      const ticket = await Ticket.findOne(ticketIdQuery);
+      response.json({ ticket });
+      return;
+    }
+    const notificationRecipients =
+      input.status === "CLOSED"
+        ? await getNotificationRecipients(
+            currentTicket.createdBy,
+            currentTicket.assignedTo,
+            currentTicket.organizationId,
+            request.user!.id,
+          )
+        : undefined;
     if (input.status !== "CLOSED") {
       const openTicket = await findOpenTicket(currentTicket.organizationId, currentTicket._id);
       if (openTicket) {
@@ -579,7 +652,7 @@ ticketsRouter.patch(
     let ticket;
     try {
       ticket = await Ticket.findOneAndUpdate(
-        ticketIdQuery,
+        { ...ticketIdQuery, status: currentTicket.status },
         {
           status: input.status,
           isOpen: input.status !== "CLOSED",
@@ -593,7 +666,12 @@ ticketsRouter.patch(
       return;
     }
     if (!ticket) {
-      response.status(404).json({ error: "No se encontró el ticket." });
+      const latestTicket = await Ticket.findOne(ticketIdQuery);
+      if (!latestTicket) {
+        response.status(404).json({ error: "No se encontró el ticket." });
+        return;
+      }
+      response.json({ ticket: latestTicket });
       return;
     }
     await TicketMessage.create({
@@ -603,6 +681,13 @@ ticketsRouter.patch(
       authorRole: "TEAM",
       content: `El estado del ticket cambió a ${ticket.status}.`,
       visibility: "CLIENT",
+      ...(ticket.status === "CLOSED"
+        ? {
+            notificationEventType: "TICKET_CLOSED",
+            notificationOrganizationId: ticket.organizationId,
+            notificationRecipients,
+          }
+        : {}),
     });
     response.json({ ticket });
   },
