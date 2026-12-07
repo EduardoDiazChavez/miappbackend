@@ -28,8 +28,39 @@ const messageInputSchema = z.object({
 const statusInputSchema = z.object({
   status: z.enum(["OPEN", "IN_PROGRESS", "WAITING", "CLOSED"]),
 });
+const monthlyDetailsQuerySchema = z.object({
+  period: z.string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .refine((value) => Number(value.slice(0, 4)) >= 1000),
+  metric: z.enum(["tickets", "hours"]),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(100).default(""),
+});
 const openTicketStatuses = ["OPEN", "IN_PROGRESS", "WAITING"] as const;
 const openTicketError = "Este cliente ya tiene un ticket abierto. Cierra el ticket actual antes de crear otro.";
+
+type MonthlyCompanyDetail = {
+  organizationId: string;
+  name: string;
+  value: number;
+};
+
+type MonthlyTicketSummary = {
+  key: string;
+  month: string;
+  tickets: number;
+  hours: number;
+};
+
+type MonthlyDetailsAggregation = {
+  companies: MonthlyCompanyDetail[];
+  metadata: Array<{ total: number }>;
+};
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function findOpenTicket(organizationId: unknown, excludeTicketId?: unknown) {
   return Ticket.findOne({
@@ -165,7 +196,7 @@ ticketsRouter.get("/organizations", async (request, response) => {
 ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, response) => {
   const ticketScope = { createdBy: new mongoose.Types.ObjectId(request.user!.id) };
   const now = new Date();
-  const firstMonth = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+  const firstMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
   const [total, active, closed, organizations, groupedByOrganization, monthlyCounts, monthlyHours] =
     await Promise.all([
       Ticket.countDocuments(ticketScope),
@@ -182,7 +213,10 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
         { $match: { ...ticketScope, createdAt: { $gte: firstMonth } } },
         {
           $group: {
-            _id: { year: { $year: "$createdAt" }, month: { $month: "$createdAt" } },
+            _id: {
+              year: { $year: "$createdAt" },
+              month: { $month: "$createdAt" },
+            },
             tickets: { $sum: 1 },
           },
         },
@@ -198,7 +232,10 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
         },
         {
           $group: {
-            _id: { year: { $year: "$closedAt" }, month: { $month: "$closedAt" } },
+            _id: {
+              year: { $year: "$closedAt" },
+              month: { $month: "$closedAt" },
+            },
             hours: {
               $sum: {
                 $divide: [{ $subtract: ["$closedAt", "$createdAt"] }, 3_600_000],
@@ -209,8 +246,9 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
       ]),
     ]);
 
-  const organizationIds = groupedByOrganization.map((item) => item._id);
-  const organizationRecords = await Organization.find({ _id: { $in: organizationIds } })
+  const organizationRecords = await Organization.find({
+    _id: { $in: groupedByOrganization.map((item) => item._id) },
+  })
     .select("name")
     .lean();
   const namesById = new Map(organizationRecords.map((item) => [String(item._id), item.name]));
@@ -219,16 +257,23 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
     tickets: item.tickets as number,
   }));
   const monthlyCountsByKey = new Map(
-    monthlyCounts.map((item) => [`${item._id.year}-${item._id.month}`, item.tickets as number]),
+    monthlyCounts.map((item) => [
+      `${item._id.year}-${String(item._id.month).padStart(2, "0")}`,
+      item.tickets as number,
+    ]),
   );
   const monthlyHoursByKey = new Map(
-    monthlyHours.map((item) => [`${item._id.year}-${item._id.month}`, item.hours as number]),
+    monthlyHours.map((item) => [
+      `${item._id.year}-${String(item._id.month).padStart(2, "0")}`,
+      item.hours as number,
+    ]),
   );
-  const monthly = Array.from({ length: 6 }, (_value, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth() - 5 + index, 1);
-    const key = `${date.getFullYear()}-${date.getMonth() + 1}`;
+  const monthly: MonthlyTicketSummary[] = Array.from({ length: 6 }, (_value, index) => {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + index, 1));
+    const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
     return {
-      month: new Intl.DateTimeFormat("es", { month: "short" }).format(date),
+      key,
+      month: new Intl.DateTimeFormat("es", { month: "short", timeZone: "UTC" }).format(date),
       tickets: monthlyCountsByKey.get(key) ?? 0,
       hours: monthlyHoursByKey.get(key) ?? 0,
     };
@@ -236,6 +281,89 @@ ticketsRouter.get("/summary", requireRoles(...internalRoles), async (request, re
 
   response.json({ total, active, closed, organizations, clientStats, monthly });
 });
+
+ticketsRouter.get(
+  "/summary/monthly-details",
+  requireRoles(...internalRoles),
+  async (request, response) => {
+    const parsedQuery = monthlyDetailsQuerySchema.safeParse(request.query);
+    if (!parsedQuery.success) {
+      response.status(400).json({
+        error: "El periodo, la métrica o la paginación no son válidos.",
+        details: parsedQuery.error.issues,
+      });
+      return;
+    }
+
+    const { period, metric, page, limit, search } = parsedQuery.data;
+    const year = Number(period.slice(0, 4));
+    const month = Number(period.slice(5, 7));
+    const start = new Date(Date.UTC(year, month - 1, 1));
+    const end = new Date(Date.UTC(year, month, 1));
+    const ticketScope = { createdBy: new mongoose.Types.ObjectId(request.user!.id) };
+    const match =
+      metric === "tickets"
+        ? { ...ticketScope, createdAt: { $gte: start, $lt: end } }
+        : {
+            ...ticketScope,
+            status: "CLOSED",
+            closedAt: { $gte: start, $lt: end },
+            $expr: { $gte: ["$closedAt", "$createdAt"] },
+          };
+    const valueAccumulator =
+      metric === "tickets"
+        ? { $sum: 1 }
+        : {
+            $sum: {
+              $divide: [{ $subtract: ["$closedAt", "$createdAt"] }, 3_600_000],
+            },
+          };
+    const searchStages = search
+      ? [{ $match: { name: { $regex: escapeRegExp(search), $options: "i" } } }]
+      : [];
+    const [result] = await Ticket.aggregate<MonthlyDetailsAggregation>([
+      { $match: match },
+      { $group: { _id: "$organizationId", value: valueAccumulator } },
+      {
+        $lookup: {
+          from: Organization.collection.name,
+          localField: "_id",
+          foreignField: "_id",
+          as: "organization",
+        },
+      },
+      { $unwind: { path: "$organization", preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          _id: 0,
+          organizationId: { $toString: "$_id" },
+          name: { $ifNull: ["$organization.name", "Organización"] },
+          value: 1,
+        },
+      },
+      ...searchStages,
+      {
+        $facet: {
+          companies: [
+            { $sort: { value: -1, name: 1 } },
+            { $skip: (page - 1) * limit },
+            { $limit: limit },
+          ],
+          metadata: [{ $count: "total" }],
+        },
+      },
+    ]);
+
+    response.json({
+      period,
+      metric,
+      page,
+      limit,
+      total: result?.metadata[0]?.total ?? 0,
+      companies: result?.companies ?? [],
+    });
+  },
+);
 
 ticketsRouter.post("/", requireRoles(...internalRoles), async (request, response) => {
   const input = ticketInputSchema.parse(request.body);

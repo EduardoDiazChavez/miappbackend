@@ -62,4 +62,10 @@ test("ticket APIs require a session before reading or writing", async (context) 
   const response = await fetch(`${baseUrl}/tickets`);
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: "Debes iniciar sesión." });
+
+  const monthlyDetailsResponse = await fetch(
+    `${baseUrl}/tickets/summary/monthly-details?period=2026-12&metric=tickets`,
+  );
+  assert.equal(monthlyDetailsResponse.status, 401);
+  assert.deepEqual(await monthlyDetailsResponse.json(), { error: "Debes iniciar sesión." });
 });
