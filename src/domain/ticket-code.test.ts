@@ -2,21 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTicketCode, getNextTicketSequence } from "./ticket-code.js";
 
-test("ticket codes use the customer's saved initials", () => {
+test("ticket codes put the sequence before the company code", () => {
   assert.equal(
-    createTicketCode("Jane Doe", "ACME", "Acme Consulting", new Date("2026-11-12T00:00:00.000Z"), 1),
-    "TKJD-12112026-ACME-001",
+    createTicketCode("Edo Diaz", "CEC", "CEC", new Date("2026-12-02T00:00:00.000Z"), 16),
+    "TKED-02122026-016-CEC",
   );
 });
 
 test("legacy customers without saved initials keep the name-based ticket code", () => {
   assert.equal(
     createTicketCode("Jane Doe", undefined, "Acme Consulting", new Date("2026-11-12T00:00:00.000Z"), 2),
-    "TKJD-12112026-AC-002",
+    "TKJD-12112026-002-AC",
   );
 });
 
-test("the next sequence increments the latest ticket for the organization", () => {
+test("the next sequence increments codes in the new and legacy formats", () => {
+  assert.equal(getNextTicketSequence("TKJD-12112026-001-ACME"), 2);
+  assert.equal(getNextTicketSequence("TKJD-12112026-099-ACME"), 100);
   assert.equal(getNextTicketSequence("TKJD-12112026-ACME-001"), 2);
   assert.equal(getNextTicketSequence("TKJD-12112026-ACME-099"), 100);
 });

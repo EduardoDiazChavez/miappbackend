@@ -77,7 +77,6 @@ function isDuplicateKeyError(error: unknown) {
 
 async function getNotificationRecipients(
   ticketCreatorId: unknown,
-  assignedToId: unknown,
   organizationId: unknown,
   actorId: string,
 ) {
@@ -87,7 +86,6 @@ async function getNotificationRecipients(
   ]);
   const candidateIds = new Set([
     String(ticketCreatorId),
-    ...(assignedToId ? [String(assignedToId)] : []),
     ...admins.map((user) => String(user._id)),
     ...clients.map((user) => String(user._id)),
   ]);
@@ -115,7 +113,7 @@ ticketsRouter.get("/", async (request, response) => {
     }
     query.organizationId = user.organizationId;
   } else if (user.role !== "ADMIN") {
-    query.$or = [{ createdBy: user.id }, { assignedTo: user.id }];
+    query.createdBy = user.id;
     if (typeof request.query.organizationId === "string") {
       if (!mongoose.Types.ObjectId.isValid(request.query.organizationId)) {
         response.status(400).json({ error: "El cliente indicado no es válido." });
@@ -159,8 +157,8 @@ ticketsRouter.get("/", async (request, response) => {
   const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
   const [tickets, total] = await Promise.all([
     Ticket.find(query)
+      .select("-assignedTo")
       .populate("organizationId", "name")
-      .populate("assignedTo", "name")
       .populate("createdBy", "name")
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
@@ -191,7 +189,7 @@ ticketsRouter.get("/next-sequence", requireRoles(...internalRoles), async (reque
   }
 
   const [latestTicket, openTicket] = await Promise.all([
-    Ticket.findOne({ organizationId, code: /-\d+$/ })
+    Ticket.findOne({ organizationId, code: /-\d+(?:-[^-]+)?$/ })
       .select("code")
       .sort({ createdAt: -1 })
       .lean(),
@@ -415,7 +413,6 @@ ticketsRouter.post("/", requireRoles(...internalRoles), async (request, response
 
   const notificationRecipients = await getNotificationRecipients(
     request.user!.id,
-    undefined,
     organization._id,
     request.user!.id,
   );
@@ -423,7 +420,7 @@ ticketsRouter.post("/", requireRoles(...internalRoles), async (request, response
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const latestTicket = await Ticket.findOne({
         organizationId: input.organizationId,
-        code: /-\d+$/,
+        code: /-\d+(?:-[^-]+)?$/,
       })
         .select("code")
         .sort({ createdAt: -1 })
@@ -491,7 +488,7 @@ ticketsRouter.get("/filter-options", async (request, response) => {
     }
     query.organizationId = user.organizationId;
   } else if (user.role !== "ADMIN") {
-    query.$or = [{ createdBy: user.id }, { assignedTo: user.id }];
+    query.createdBy = user.id;
   }
 
   const creatorIds = await Ticket.distinct("createdBy", query);
@@ -513,8 +510,8 @@ ticketsRouter.get("/:ticketId", async (request, response) => {
     return;
   }
   const ticket = mongoose.Types.ObjectId.isValid(ticketId)
-    ? await Ticket.findById(ticketId).lean()
-    : await Ticket.findOne({ code: ticketId }).lean();
+    ? await Ticket.findById(ticketId).select("-assignedTo").lean()
+    : await Ticket.findOne({ code: ticketId }).select("-assignedTo").lean();
   if (
     !ticket ||
     !canAccessTicket(
@@ -523,7 +520,6 @@ ticketsRouter.get("/:ticketId", async (request, response) => {
       String(ticket.createdBy),
       request.user!.organizationId,
       String(ticket.organizationId),
-      ticket.assignedTo ? String(ticket.assignedTo) : undefined,
     )
   ) {
     response.status(404).json({ error: "No se encontró el ticket." });
@@ -548,8 +544,8 @@ ticketsRouter.post("/:ticketId/messages", async (request, response) => {
     return;
   }
   const ticket = mongoose.Types.ObjectId.isValid(ticketId)
-    ? await Ticket.findById(ticketId).select("_id organizationId createdBy assignedTo")
-    : await Ticket.findOne({ code: ticketId }).select("_id organizationId createdBy assignedTo");
+    ? await Ticket.findById(ticketId).select("_id organizationId createdBy")
+    : await Ticket.findOne({ code: ticketId }).select("_id organizationId createdBy");
   if (
     !ticket ||
     !canAccessTicket(
@@ -558,7 +554,6 @@ ticketsRouter.post("/:ticketId/messages", async (request, response) => {
       String(ticket.createdBy),
       request.user!.organizationId,
       String(ticket.organizationId),
-      ticket.assignedTo ? String(ticket.assignedTo) : undefined,
     )
   ) {
     response.status(404).json({ error: "No se encontró el ticket." });
@@ -567,7 +562,6 @@ ticketsRouter.post("/:ticketId/messages", async (request, response) => {
 
   const notificationRecipients = await getNotificationRecipients(
     ticket.createdBy,
-    ticket.assignedTo,
     ticket.organizationId,
     request.user!.id,
   );
@@ -605,7 +599,7 @@ ticketsRouter.patch(
       ? { _id: ticketId }
       : { code: ticketId };
     const currentTicket = await Ticket.findOne(ticketIdQuery)
-      .select("_id organizationId createdBy assignedTo status");
+      .select("_id organizationId createdBy status");
     if (
       !currentTicket ||
       !canAccessTicket(
@@ -614,14 +608,13 @@ ticketsRouter.patch(
         String(currentTicket.createdBy),
         request.user!.organizationId,
         String(currentTicket.organizationId),
-        currentTicket.assignedTo ? String(currentTicket.assignedTo) : undefined,
       )
     ) {
       response.status(404).json({ error: "No se encontró el ticket." });
       return;
     }
     if (currentTicket.status === input.status) {
-      const ticket = await Ticket.findOne(ticketIdQuery);
+      const ticket = await Ticket.findOne(ticketIdQuery).select("-assignedTo");
       response.json({ ticket });
       return;
     }
@@ -629,7 +622,6 @@ ticketsRouter.patch(
       input.status === "CLOSED"
         ? await getNotificationRecipients(
             currentTicket.createdBy,
-            currentTicket.assignedTo,
             currentTicket.organizationId,
             request.user!.id,
           )
@@ -652,14 +644,14 @@ ticketsRouter.patch(
           closedAt: input.status === "CLOSED" ? new Date() : null,
         },
         { new: true, runValidators: true },
-      );
+      ).select("-assignedTo");
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
       response.status(409).json({ error: openTicketError });
       return;
     }
     if (!ticket) {
-      const latestTicket = await Ticket.findOne(ticketIdQuery);
+      const latestTicket = await Ticket.findOne(ticketIdQuery).select("-assignedTo");
       if (!latestTicket) {
         response.status(404).json({ error: "No se encontró el ticket." });
         return;

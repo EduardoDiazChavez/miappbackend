@@ -20,10 +20,12 @@ export function createTicketCode(
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const year = date.getUTCFullYear();
   const correlativo = String(sequence).padStart(3, "0");
-  return `TK${getInitials(userName)}-${day}${month}${year}-${organizationCode || getInitials(organizationName)}-${correlativo}`;
+  return `TK${getInitials(userName)}-${day}${month}${year}-${correlativo}-${organizationCode || getInitials(organizationName)}`;
 }
 
 export function getNextTicketSequence(latestCode?: string | null) {
-  const match = latestCode?.match(/-(\d+)$/);
+  const match =
+    latestCode?.match(/^TK[^-]+-\d{8}-(\d+)-[^-]+$/) ??
+    latestCode?.match(/^TK[^-]+-\d{8}-[^-]+-(\d+)$/);
   return match ? Number(match[1]) + 1 : 1;
 }

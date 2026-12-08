@@ -8,7 +8,6 @@ const ticketSchema = new Schema(
     description: { type: String, required: true, trim: true, maxlength: 5000 },
     status: { type: String, enum: ["OPEN", "IN_PROGRESS", "WAITING", "CLOSED"], default: "OPEN", index: true },
     isOpen: { type: Boolean, required: true, default: true },
-    assignedTo: { type: Schema.Types.ObjectId, ref: "User" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     closedAt: { type: Date },
   },

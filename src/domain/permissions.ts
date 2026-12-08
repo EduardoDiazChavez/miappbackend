@@ -21,11 +21,10 @@ export function canAccessTicket(
   ticketCreatorId: string,
   userOrganizationId: string | undefined,
   ticketOrganizationId: string,
-  ticketAssignedToId?: string,
 ) {
   if (role === "ADMIN") return true;
   if (role === "CLIENT") {
     return canAccessOrganization(role, userOrganizationId, ticketOrganizationId);
   }
-  return userId === ticketCreatorId || userId === ticketAssignedToId;
+  return userId === ticketCreatorId;
 }
