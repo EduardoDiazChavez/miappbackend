@@ -1,4 +1,5 @@
 import { connectToDatabase, disconnectFromDatabase } from "../database.js";
+import { adminRoles } from "../domain/roles.js";
 import { User } from "../models/User.js";
 
 const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
@@ -13,7 +14,7 @@ if (!email || !name) {
 try {
   await connectToDatabase();
   const existingUser = await User.findOne({ email });
-  if (existingUser && existingUser.role !== "ADMIN") {
+  if (existingUser && !adminRoles.includes(existingUser.role)) {
     throw new Error("The requested administrator email already belongs to a non-admin account.");
   }
   if (existingUser) {

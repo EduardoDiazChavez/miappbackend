@@ -6,7 +6,7 @@ import { Ticket } from "../models/Ticket.js";
 import { TicketMessage } from "../models/TicketMessage.js";
 import { Organization } from "../models/Organization.js";
 import { User } from "../models/User.js";
-import { internalRoles } from "../domain/roles.js";
+import { adminRoles, internalRoles } from "../domain/roles.js";
 import { parseTicketDateRange } from "../domain/ticket-date-filter.js";
 import {
   buildMonthlyTicketSummary,
@@ -81,7 +81,7 @@ async function getNotificationRecipients(
   actorId: string,
 ) {
   const [admins, clients] = await Promise.all([
-    User.find({ role: "ADMIN", active: true }).select("_id").lean(),
+    User.find({ role: { $in: adminRoles }, active: true }).select("_id").lean(),
     User.find({ role: "CLIENT", organizationId, active: true }).select("_id").lean(),
   ]);
   const candidateIds = new Set([
