@@ -39,6 +39,145 @@ const internalUserSchema = z.object({
   email: z.string().trim().email().max(254),
   role: z.enum(["ADVISOR"]),
 });
+const advisorUpdateSchema = z.object({
+  active: z.boolean(),
+});
+const advisorOrganizationsSchema = z.object({
+  organizationIds: z.array(
+    z.string().refine(mongoose.Types.ObjectId.isValid),
+  ).max(500).refine(
+    (organizationIds) => new Set(organizationIds).size === organizationIds.length,
+    { message: "Los clientes asignados no pueden repetirse." },
+  ),
+});
+
+function toAdvisorResponse(advisor: {
+  _id: unknown;
+  name: string;
+  email: string;
+  active: boolean;
+  allowedOrganizationIds?: unknown[];
+}) {
+  return {
+    id: String(advisor._id),
+    name: advisor.name,
+    email: advisor.email,
+    active: advisor.active,
+    organizationIds: (advisor.allowedOrganizationIds ?? []).map(String),
+  };
+}
+
+adminRouter.get("/advisors", async (_request, response) => {
+  const advisors = await User.find({ role: "ADVISOR" })
+    .select("name email active allowedOrganizationIds")
+    .sort({ name: 1 })
+    .lean();
+  response.json({ advisors: advisors.map(toAdvisorResponse) });
+});
+
+adminRouter.get("/advisors/:advisorId", async (request, response) => {
+  const advisorId = request.params.advisorId;
+  if (!mongoose.Types.ObjectId.isValid(advisorId)) {
+    response.status(400).json({ error: "El asesor indicado no es válido." });
+    return;
+  }
+
+  const advisor = await User.findOne({ _id: advisorId, role: "ADVISOR" })
+    .select("name email active allowedOrganizationIds")
+    .lean();
+  if (!advisor) {
+    response.status(404).json({ error: "No se encontró el asesor." });
+    return;
+  }
+  response.json({ advisor: toAdvisorResponse(advisor) });
+});
+
+adminRouter.patch("/advisors/:advisorId", async (request, response) => {
+  const advisorId = request.params.advisorId;
+  if (!mongoose.Types.ObjectId.isValid(advisorId)) {
+    response.status(400).json({ error: "El asesor indicado no es válido." });
+    return;
+  }
+
+  const input = advisorUpdateSchema.parse(request.body);
+  const advisor = await User.findOneAndUpdate(
+    { _id: advisorId, role: "ADVISOR" },
+    { $set: { active: input.active } },
+    { new: true, runValidators: true },
+  )
+    .select("name email active allowedOrganizationIds")
+    .lean();
+  if (!advisor) {
+    response.status(404).json({ error: "No se encontró el asesor." });
+    return;
+  }
+  response.json({ advisor: toAdvisorResponse(advisor) });
+});
+
+adminRouter.put("/advisors/:advisorId/organizations", async (request, response) => {
+  const advisorId = request.params.advisorId;
+  if (!mongoose.Types.ObjectId.isValid(advisorId)) {
+    response.status(400).json({ error: "El asesor indicado no es válido." });
+    return;
+  }
+
+  const input = advisorOrganizationsSchema.parse(request.body);
+  const organizationIds = [...new Set(input.organizationIds)];
+  const availableOrganizations = await Organization.find({
+    _id: { $in: organizationIds },
+    active: true,
+    archivedAt: null,
+  }).select("_id").lean();
+  const availableIds = new Set(availableOrganizations.map((organization) =>
+    String(organization._id),
+  ));
+  if (organizationIds.some((organizationId) => !availableIds.has(organizationId))) {
+    response.status(400).json({
+      error: "Uno o más clientes seleccionados no están disponibles.",
+    });
+    return;
+  }
+
+  const advisor = await User.findOneAndUpdate(
+    { _id: advisorId, role: "ADVISOR" },
+    { $set: { allowedOrganizationIds: organizationIds } },
+    { new: true, runValidators: true },
+  )
+    .select("name email active allowedOrganizationIds")
+    .lean();
+  if (!advisor) {
+    response.status(404).json({ error: "No se encontró el asesor." });
+    return;
+  }
+  response.json({ advisor: toAdvisorResponse(advisor) });
+});
+
+adminRouter.delete(
+  "/advisors/:advisorId/organizations/:organizationId",
+  async (request, response) => {
+    const { advisorId, organizationId } = request.params;
+    if (
+      !mongoose.Types.ObjectId.isValid(advisorId) ||
+      !mongoose.Types.ObjectId.isValid(organizationId)
+    ) {
+      response.status(400).json({ error: "El asesor o cliente indicado no es válido." });
+      return;
+    }
+
+    const advisor = await User.findOneAndUpdate(
+      { _id: advisorId, role: "ADVISOR" },
+      { $pull: { allowedOrganizationIds: organizationId } },
+      { new: true, runValidators: true },
+    )
+      .select("name email active allowedOrganizationIds")
+      .lean();
+    if (!advisor) {
+      response.status(404).json({ error: "No se encontró el asesor." });
+      return;
+    }
+    response.json({ advisor: toAdvisorResponse(advisor) });
+  },
+);
 
 adminRouter.post("/users/internal", async (request, response) => {
   const input = internalUserSchema.parse(request.body);

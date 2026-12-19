@@ -7,6 +7,14 @@ export const canCreateOrganizationTickets = (role: Role, allowed: boolean) =>
 
 export const canManageUsers = (role: Role) => adminRoles.includes(role);
 
+export function canAdvisorCreateTicketsForOrganization(
+  role: Role,
+  allowedOrganizationIds: string[],
+  organizationId: string,
+) {
+  return role !== "ADVISOR" || allowedOrganizationIds.includes(organizationId);
+}
+
 export function canAccessOrganization(
   role: Role,
   userOrganizationId: string | undefined,

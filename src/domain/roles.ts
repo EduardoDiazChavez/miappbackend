@@ -8,6 +8,7 @@ export type AuthenticatedUser = {
   name: string;
   role: Role;
   organizationId?: string;
+  allowedOrganizationIds?: string[];
 };
 
 export const adminRoles: Role[] = ["ADMIN", "SUPER_ADMIN"];

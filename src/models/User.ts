@@ -7,6 +7,10 @@ const userSchema = new Schema(
     name: { type: String, required: true, trim: true },
     role: { type: String, enum: roles, required: true },
     organizationId: { type: Schema.Types.ObjectId, ref: "Organization", index: true },
+    allowedOrganizationIds: {
+      type: [{ type: Schema.Types.ObjectId, ref: "Organization" }],
+      default: [],
+    },
     passwordHash: { type: String, select: false },
     googleSubject: { type: String, unique: true, sparse: true, select: false },
     active: { type: Boolean, default: true, required: true },

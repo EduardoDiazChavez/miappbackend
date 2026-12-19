@@ -15,6 +15,7 @@ import {
 } from "../domain/ticket-monthly-summary.js";
 import {
   canAccessTicket,
+  canAdvisorCreateTicketsForOrganization,
   canCreateOrganizationTickets,
 } from "../domain/permissions.js";
 import { createTicketCode, getNextTicketSequence } from "../domain/ticket-code.js";
@@ -187,6 +188,16 @@ ticketsRouter.get("/next-sequence", requireRoles(...internalRoles), async (reque
     response.status(403).json({ error: "No está permitido crear tickets para este cliente." });
     return;
   }
+  if (!canAdvisorCreateTicketsForOrganization(
+    request.user!.role,
+    request.user!.allowedOrganizationIds ?? [],
+    organizationId,
+  )) {
+    response.status(403).json({
+      error: "Este cliente no está asignado a tu cuenta.",
+    });
+    return;
+  }
 
   const [latestTicket, openTicket] = await Promise.all([
     Ticket.findOne({ organizationId, code: /-\d+(?:-[^-]+)?$/ })
@@ -204,9 +215,15 @@ ticketsRouter.get("/next-sequence", requireRoles(...internalRoles), async (reque
 });
 
 ticketsRouter.get("/organizations", async (request, response) => {
-  const query =
-    request.user!.role === "CLIENT"
-      ? { _id: request.user!.organizationId, active: true, archivedAt: null }
+  const query = request.user!.role === "CLIENT"
+    ? { _id: request.user!.organizationId, active: true, archivedAt: null }
+    : request.user!.role === "ADVISOR"
+      ? {
+          _id: { $in: request.user!.allowedOrganizationIds ?? [] },
+          active: true,
+          archivedAt: null,
+          allowTicketCreation: { $ne: false },
+        }
       : { active: true, archivedAt: null, allowTicketCreation: { $ne: false } };
   const organizations = await Organization.find(query).sort({ name: 1 }).lean();
   response.json({
@@ -396,6 +413,16 @@ ticketsRouter.post("/", requireRoles(...internalRoles), async (request, response
   }
   if (!canCreateOrganizationTickets(request.user!.role, organization.allowTicketCreation !== false)) {
     response.status(403).json({ error: "No está permitido crear tickets para este cliente." });
+    return;
+  }
+  if (!canAdvisorCreateTicketsForOrganization(
+    request.user!.role,
+    request.user!.allowedOrganizationIds ?? [],
+    input.organizationId,
+  )) {
+    response.status(403).json({
+      error: "Este cliente no está asignado a tu cuenta.",
+    });
     return;
   }
   const existingOpenTicket = await findOpenTicket(input.organizationId);

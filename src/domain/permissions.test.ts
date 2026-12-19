@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   canAccessTicket,
   canAccessOrganization,
+  canAdvisorCreateTicketsForOrganization,
   canCreateOrganizationTickets,
   canCreateTickets,
   canManageUsers,
@@ -50,4 +51,19 @@ test("ticket creation can be disabled for one organization", () => {
   assert.equal(canCreateOrganizationTickets("ADVISOR", false), false);
   assert.equal(canCreateOrganizationTickets("SUPER_ADMIN", true), true);
   assert.equal(canCreateOrganizationTickets("CLIENT", true), false);
+});
+
+test("advisors can create tickets only for assigned organizations", () => {
+  assert.equal(
+    canAdvisorCreateTicketsForOrganization("ADVISOR", ["org-1"], "org-1"),
+    true,
+  );
+  assert.equal(
+    canAdvisorCreateTicketsForOrganization("ADVISOR", ["org-1"], "org-2"),
+    false,
+  );
+  assert.equal(
+    canAdvisorCreateTicketsForOrganization("ADMIN", [], "org-2"),
+    true,
+  );
 });

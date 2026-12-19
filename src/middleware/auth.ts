@@ -81,6 +81,13 @@ export async function requireAuth(request: Request, response: Response, next: Ne
       ...(user.organizationId
         ? { organizationId: String(user.organizationId) }
         : {}),
+      ...(user.allowedOrganizationIds
+        ? {
+            allowedOrganizationIds: user.allowedOrganizationIds.map((organizationId) =>
+              String(organizationId),
+            ),
+          }
+        : {}),
     };
     next();
   } catch (error) {

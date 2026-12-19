@@ -26,7 +26,7 @@ Cada solicitud autenticada vuelve a consultar el usuario activo en MongoDB, de m
 #### Tickets
 
 - `GET /tickets?page=1&limit=20&status=OPEN` — paginación y filtro de estado; para clientes aplica automáticamente su empresa.
-- `GET /tickets/organizations` — organizaciones activas visibles al usuario; cliente solo ve la propia.
+- `GET /tickets/organizations` — organizaciones activas visibles al usuario; cliente solo ve la propia y asesor solo las asignadas.
 - `GET /tickets/summary` — resumen y serie mensual; solo roles internos.
 - `POST /tickets` — solo roles internos. Campos: `organizationId`, `title`, `description`, `area`, `priority`.
 - `GET /tickets/:idOrCode` — detalle e historial de conversación visible al rol.
@@ -39,12 +39,17 @@ Cada solicitud autenticada vuelve a consultar el usuario activo en MongoDB, de m
 - `POST /admin/organizations` — `{ "name": "..." }`.
 - `POST /admin/invitations/clients` — `{ "name": "...", "email": "...", "organizationId": "..." }`. Devuelve una URL de invitación de un solo uso; el token original no se persiste.
 - `POST /admin/users/internal` — `{ "name": "...", "email": "...", "role": "ADVISOR" }`.
+- `GET /admin/advisors` — listar asesores, estado y clientes asignados.
+- `GET /admin/advisors/:advisorId` — consultar un asesor.
+- `PATCH /admin/advisors/:advisorId` — `{ "active": true|false }` para habilitar o bloquear.
+- `PUT /admin/advisors/:advisorId/organizations` — `{ "organizationIds": ["..."] }` reemplaza las asignaciones.
+- `DELETE /admin/advisors/:advisorId/organizations/:organizationId` — quita un cliente asignado.
 
-Todas las rutas `/admin` requieren `ADMIN` o `SUPER_ADMIN`. `POST /tickets` y el cambio de estado exigen rol interno. Los payloads se validan con Zod, hay límites de tamaño y tasa, CORS limitado a `FRONTEND_ORIGIN`, cookies seguras y protección por validación de `Origin` en operaciones mutables.
+Todas las rutas `/admin` requieren `ADMIN` o `SUPER_ADMIN`. `POST /tickets` y el cambio de estado exigen rol interno. Los asesores solo pueden crear tickets para clientes asignados; los admins y super admins conservan acceso global. Los payloads se validan con Zod, hay límites de tamaño y tasa, CORS limitado a `FRONTEND_ORIGIN`, cookies seguras y protección por validación de `Origin` en operaciones mutables.
 
 ### Datos
 
-MongoDB usa colecciones `users`, `organizations`, `tickets`, `ticketmessages` e `invitations`. Los tickets referencian organización/creador/asignado; los mensajes se guardan aparte para soportar crecimiento del historial. Los índices cubren correo único, código de ticket, empresa/fecha, estado e historial cronológico.
+MongoDB usa colecciones `users`, `organizations`, `tickets`, `ticketmessages` e `invitations`. Los usuarios asesores guardan `allowedOrganizationIds`; los tickets referencian organización/creador/asignado; los mensajes se guardan aparte para soportar crecimiento del historial. Los índices cubren correo único, código de ticket, empresa/fecha, estado e historial cronológico.
 
 ### Configuración y puesta en marcha
 
