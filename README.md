@@ -27,6 +27,27 @@ Edita `.env` y configura:
 
 En Atlas, limita la lista **Network Access** a las IPs públicas necesarias y no uses `0.0.0.0/0`. Protege el URI y no lo subas a Git. La conexión remota requiere TLS y valida los certificados; no agregues opciones que deshabiliten esa validación.
 
+## Entornos y despliegue
+
+Mantén ambientes separados:
+
+| Entorno | Rama | Base de datos | Cookies | Frontend permitido |
+| --- | --- | --- | --- | --- |
+| Local | Rama de trabajo | MongoDB local o una base de desarrollo dedicada | `COOKIE_SECURE=false` | `http://localhost:3000` |
+| Desarrollo desplegado | `Test` | Base de desarrollo dedicada | `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none` | Preview URL de Vercel |
+| Producción | `main` | Base de producción dedicada | `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none` | Production URL de Vercel |
+
+`render.yaml` define dos servicios web, uno por rama. Al crear el blueprint en Render, configura manualmente los secretos de cada servicio:
+
+- `MONGODB_URI`
+- `JWT_SECRET`
+- `GOOGLE_CLIENT_ID`
+- `FRONTEND_ORIGIN`
+
+No uses `sync: false` como valor operativo: Render solicitará esos valores al crear el servicio. Usa URLs HTTPS en producción y configura `FRONTEND_ORIGIN` con el origen exacto del frontend, sin barra final. La API exige `COOKIE_SECURE=true` en `NODE_ENV=production`.
+
+El frontend debe usar `NEXT_PUBLIC_API_URL` con la URL pública correspondiente a cada ambiente. Vercel debe recibir una configuración distinta para Preview y Production.
+
 ## Crear el administrador inicial
 
 Con `.env` configurado:
@@ -46,6 +67,10 @@ npm.cmd test
 ```
 
 La API local escucha en `http://localhost:3001`; `GET /health` comprueba que está respondiendo.
+
+## Cambios en vivo durante el desarrollo
+
+`npm.cmd run dev` usa `tsx watch`, que observa los archivos TypeScript y reinicia automáticamente el proceso de Express al guardar cambios. Mantén este proceso activo junto con `npm.cmd run dev` del frontend. Si cambias variables de entorno, reinicia el proceso correspondiente para que cargue los nuevos valores.
 
 ## Producción
 
